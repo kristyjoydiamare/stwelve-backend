@@ -1,0 +1,196 @@
+
+openapi: 3.0.3
+
+info:
+  title: STWELVE COLLECTION API
+  description: API documentation for the STWELVE COLLECTION e-commerce system.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:5000/api
+    description: Local development server
+
+tags:
+  - name: Orders
+    description: Customer and administrator order operations
+  - name: AI
+    description: Product recommendations and description generation
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Something went wrong.
+
+    AIRecommendationRequest:
+      type: object
+      properties:
+        preferences:
+          type: object
+          properties:
+            category:
+              type: string
+              example: Tops
+            productType:
+              type: string
+              example: Tops
+            maxPrice:
+              type: number
+              example: 1000
+
+    DescriptionRequest:
+      type: object
+      required:
+        - productName
+        - category
+      properties:
+        productName:
+          type: string
+          example: Classic Oversized Shirt
+        category:
+          type: string
+          example: Tops
+        style:
+          type: string
+          example: Minimalist
+
+security:
+  - BearerAuth: []
+
+paths:
+  /orders:
+    post:
+      tags:
+        - Orders
+      summary: Create a customer order
+      description: Creates an order and deducts the selected product variation stock.
+      security:
+        - BearerAuth: []
+      responses:
+        "201":
+          description: Order created successfully
+        "400":
+          description: Invalid order information or insufficient stock
+        "401":
+          description: Authentication required
+
+    get:
+      tags:
+        - Orders
+      summary: Get all orders
+      description: Retrieves orders for administrator access.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Orders retrieved successfully
+        "403":
+          description: Admin access required
+
+  /orders/my-orders:
+    get:
+      tags:
+        - Orders
+      summary: Get customer orders
+      description: Retrieves orders belonging to the logged-in customer.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Customer orders retrieved successfully
+        "401":
+          description: Authentication required
+
+  /orders/{id}/status:
+    put:
+      tags:
+        - Orders
+      summary: Update order status
+      description: Updates an order status. Cancelling an order restores its stock.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Order status updated
+        "403":
+          description: Admin access required
+        "404":
+          description: Order not found
+
+  /orders/{id}:
+    delete:
+      tags:
+        - Orders
+      summary: Delete a cancelled order
+      description: Allows an administrator to delete a cancelled order.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Order deleted successfully
+        "400":
+          description: Only cancelled orders can be deleted
+        "403":
+          description: Admin access required
+        "404":
+          description: Order not found
+
+  /ai/recommendations:
+    get:
+      tags:
+        - AI
+      summary: Get product recommendations
+      description: Retrieves available products based on customer preferences.
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Recommendations retrieved successfully
+        "401":
+          description: Authentication required
+
+  /ai/generate-description:
+    post:
+      tags:
+        - AI
+      summary: Generate a product description
+      description: Generates a basic product description using the supplied product information.
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DescriptionRequest"
+      responses:
+        "200":
+          description: Product description generated
+        "400":
+          description: Missing product information
+        "403":
+          description: Admin access required
