@@ -114,7 +114,18 @@ app.get("/api/health", (req, res) => {
         message: "STWELVE COLLECTION backend is working!"
     });
 });
+// ==========================================
+// API VERSION ROOT
+// ==========================================
 
+app.get("/api/v1", (req, res) => {
+    res.json({
+        success: true,
+        message: "Welcome to STWELVE COLLECTION API!",
+        status: "Server is running",
+        version: "v1"
+    });
+});
 // ==========================================
 // 404 API HANDLER
 // ==========================================
