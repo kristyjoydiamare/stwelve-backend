@@ -667,8 +667,10 @@ router.post("/checkout", protect, async (req, res) => {
 });
 
 
+
 // CUSTOMER: CHECK MAYA PAYMENT STATUS
 // GET /api/maya/order/:orderId/status
+
 router.get(
     "/order/:orderId/status",
     protect,
@@ -690,7 +692,7 @@ router.get(
             if (!user || user.role !== "Customer") {
                 return res.status(403).json({
                     success: false,
-                    message: "Only customer accounts can check payment status."
+                    message: "Only customers can check payment status."
                 });
             }
 
@@ -698,7 +700,7 @@ router.get(
                 _id: req.params.orderId,
                 customer: user._id,
                 paymentMethod: "Maya"
-            });
+            }).populate("items.product", "name images image");
 
             if (!order) {
                 return res.status(404).json({
@@ -724,26 +726,36 @@ router.get(
                 success: true,
 
                 order: {
+                    _id: order._id,
                     id: order._id,
                     orderNumber: order.orderNumber,
                     orderStatus: order.orderStatus,
                     paymentStatus: order.paymentStatus,
-                    totalAmount: order.totalAmount
+                    paymentMethod: order.paymentMethod,
+                    items: order.items,
+                    shippingAddress: order.shippingAddress,
+                    subtotalAmount: order.subtotalAmount,
+                    discountAmount: order.discountAmount,
+                    totalAmount: order.totalAmount,
+                    createdAt: order.createdAt
                 },
 
                 payment: {
                     paymentMethod: payment.paymentMethod,
                     status: payment.status,
                     checkoutStatus: payment.checkoutStatus,
-                    paymentDate: payment.paymentDate
+                    paymentDate: payment.paymentDate,
+                    amount: payment.amount,
+                    checkoutId: payment.checkoutId,
+                    requestReferenceNumber:
+                        payment.requestReferenceNumber,
+                    providerTransactionId:
+                        payment.providerTransactionId
                 }
             });
 
         } catch (error) {
-            console.error(
-                "MAYA PAYMENT STATUS ERROR:",
-                error
-            );
+            console.error("MAYA PAYMENT STATUS ERROR:", error);
 
             return res.status(500).json({
                 success: false,
