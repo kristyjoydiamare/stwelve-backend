@@ -1,4 +1,3 @@
-
 # STWELVE COLLECTION API DOCUMENTATION
 
 ## 1. Project Overview
@@ -10,8 +9,11 @@ Administrators can manage products, customers, orders, and other store operation
 ## 2. Base URL
 
 Local development:
-
 http://localhost:5000/api
+Production (Render):
+https://stwelve-backend1.onrender.com/api
+Frontend:
+https://stwelvefrontend.onrender.com
 
 ## 3. Authentication
 
