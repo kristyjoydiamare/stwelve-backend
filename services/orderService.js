@@ -6,6 +6,7 @@ const Product = require("../models/Product");
 const User = require("../models/User");
 const Payment = require("../models/Payment");
 const Notification = require("../models/Notification");
+const Coupon = require("../models/Coupon");
 
 const allowedOrderStatuses = [
     "Pending",
@@ -62,7 +63,8 @@ exports.createOrder = async (customerId, orderData) => {
                 items,
                 shippingAddress,
                 paymentMethod,
-                notes
+                notes,
+                couponCode
             } = orderData;
 
             if (!Array.isArray(items) || items.length === 0) {
@@ -102,7 +104,10 @@ exports.createOrder = async (customerId, orderData) => {
                 Date.now().toString().slice(-8) +
                 Math.floor(100 + Math.random() * 900);
 
-            let totalAmount = 0;
+            let subtotalAmount = 0;
+            let discountAmount = 0;
+            let appliedCoupon = null;
+
             const orderItems = [];
 
             // VALIDATE PRODUCTS AND DEDUCT STOCK
@@ -187,7 +192,13 @@ exports.createOrder = async (customerId, orderData) => {
                 const price = Number(product.price);
                 const subtotal = price * quantity;
 
-                totalAmount += subtotal;
+                if (!Number.isFinite(price) || price < 0) {
+                    throw createError(
+                        `Invalid price for ${product.name}.`
+                    );
+                }
+
+                subtotalAmount += subtotal;
 
                 orderItems.push({
                     product: product._id,
@@ -200,6 +211,99 @@ exports.createOrder = async (customerId, orderData) => {
                     subtotal
                 });
             }
+
+            // VALIDATE AND CALCULATE COUPON
+            const normalizedCouponCode = String(
+                couponCode || ""
+            ).trim().toUpperCase();
+
+            if (normalizedCouponCode) {
+                const coupon = await Coupon.findOne({
+                    code: normalizedCouponCode,
+                    isActive: true
+                }).session(session);
+
+                if (!coupon) {
+                    throw createError("Invalid or inactive coupon.");
+                }
+
+                const now = new Date();
+
+                if (coupon.startDate && now < coupon.startDate) {
+                    throw createError(
+                        "This coupon is not yet available."
+                    );
+                }
+
+                if (coupon.expiryDate && now > coupon.expiryDate) {
+                    throw createError("This coupon has expired.");
+                }
+
+                if (
+                    coupon.usageLimit !== null &&
+                    coupon.usageCount >= coupon.usageLimit
+                ) {
+                    throw createError("Coupon usage limit reached.");
+                }
+
+                if (
+                    subtotalAmount <
+                    Number(coupon.minimumOrderAmount || 0)
+                ) {
+                    throw createError(
+                        `Minimum order amount is ₱${coupon.minimumOrderAmount}.`
+                    );
+                }
+
+                const discountValue = Number(coupon.discountValue);
+
+                if (
+                    !Number.isFinite(discountValue) ||
+                    discountValue <= 0
+                ) {
+                    throw createError(
+                        "This coupon does not provide a valid discount."
+                    );
+                }
+
+                if (coupon.discountType === "Percentage") {
+                    discountAmount =
+                        subtotalAmount * (discountValue / 100);
+
+                    if (coupon.maximumDiscount !== null) {
+                        discountAmount = Math.min(
+                            discountAmount,
+                            Number(coupon.maximumDiscount)
+                        );
+                    }
+                } else if (coupon.discountType === "Fixed") {
+                    discountAmount = discountValue;
+                } else {
+                    throw createError("Invalid coupon discount type.");
+                }
+
+                discountAmount = Math.min(
+                    discountAmount,
+                    subtotalAmount
+                );
+
+                discountAmount = Number(discountAmount.toFixed(2));
+
+                if (
+                    !Number.isFinite(discountAmount) ||
+                    discountAmount <= 0
+                ) {
+                    throw createError(
+                        "This coupon does not provide a valid discount."
+                    );
+                }
+
+                appliedCoupon = coupon;
+            }
+
+            const totalAmount = Number(
+                (subtotalAmount - discountAmount).toFixed(2)
+            );
 
             // CREATE ORDER
             const createdOrders = await Order.create(
@@ -230,7 +334,17 @@ exports.createOrder = async (customerId, orderData) => {
                         paymentMethod,
                         paymentStatus: "Pending",
                         orderStatus: "Pending",
+
+                        subtotalAmount,
+                        couponId: appliedCoupon
+                            ? appliedCoupon._id
+                            : null,
+                        couponCode: appliedCoupon
+                            ? appliedCoupon.code
+                            : "",
+                        discountAmount,
                         totalAmount,
+
                         stockDeducted: true,
                         stockRestored: false,
                         notes: String(notes || "").trim()
@@ -240,6 +354,45 @@ exports.createOrder = async (customerId, orderData) => {
             );
 
             const newOrder = createdOrders[0];
+
+            // RECORD COUPON USAGE
+            if (appliedCoupon) {
+                const couponUpdateQuery = {
+                    _id: appliedCoupon._id,
+                    isActive: true
+                };
+
+                if (appliedCoupon.usageLimit !== null) {
+                    couponUpdateQuery.usageCount = {
+                        $lt: appliedCoupon.usageLimit
+                    };
+                }
+
+                const couponUpdate = await Coupon.updateOne(
+                    couponUpdateQuery,
+                    {
+                        $inc: {
+                            usageCount: 1
+                        },
+                        $push: {
+                            usages: {
+                                customer: user._id,
+                                order: newOrder._id,
+                                orderNumber,
+                                discountAmount,
+                                usedAt: new Date()
+                            }
+                        }
+                    },
+                    { session }
+                );
+
+                if (couponUpdate.modifiedCount !== 1) {
+                    throw createError(
+                        "Coupon usage limit reached. Please try another coupon."
+                    );
+                }
+            }
 
             // CREATE PAYMENT RECORD
             await Payment.create(
@@ -441,9 +594,7 @@ exports.updateOrderStatus = async (orderId, newStatus) => {
                     );
                 }
 
-                if (
-                    order.paymentStatus === "Paid"
-                ) {
+                if (order.paymentStatus === "Paid") {
                     throw createError(
                         "This order has been paid. Refund the payment before cancelling it."
                     );
