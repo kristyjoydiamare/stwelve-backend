@@ -668,19 +668,16 @@ router.post("/checkout", protect, async (req, res) => {
 
 
 
-// CUSTOMER: CHECK MAYA PAYMENT STATUS
-// GET /api/maya/order/:orderId/status
+
+// CUSTOMER: CHECK AND VERIFY MAYA PAYMENT STATUS
+// GET /api/v1/maya/order/:orderId/status
 
 router.get(
     "/order/:orderId/status",
     protect,
     async (req, res) => {
         try {
-            if (
-                !mongoose.Types.ObjectId.isValid(
-                    req.params.orderId
-                )
-            ) {
+            if (!mongoose.Types.ObjectId.isValid(req.params.orderId)) {
                 return res.status(400).json({
                     success: false,
                     message: "Invalid order ID."
@@ -722,35 +719,132 @@ router.get(
                 });
             }
 
+            // VERIFY DIRECTLY WITH MAYA WHEN NOT YET PAID
+            if (
+                payment.status !== "Paid" &&
+                payment.checkoutId
+            ) {
+                try {
+                    const mayaResult = await mayaService.getCheckoutStatus(
+                        payment.checkoutId
+                    );
+
+                    const mayaStatus = mayaResult.status;
+
+                    console.log(
+                        "MAYA PAYMENT STATUS:",
+                        payment.checkoutId,
+                        mayaStatus || "UNKNOWN"
+                    );
+
+                    if (mayaStatus === "PAYMENT_SUCCESS") {
+                        payment.status = "Paid";
+                        payment.checkoutStatus = "Paid";
+                        payment.paymentDate = new Date();
+
+                        order.paymentStatus = "Paid";
+
+                        if (order.orderStatus === "Pending") {
+                            order.orderStatus = "Confirmed";
+                        }
+
+                        await payment.save();
+                        await order.save();
+
+                        // CREATE NOTIFICATION ONLY IF NOT ALREADY PRESENT
+                        const existingNotification =
+                            await Notification.findOne({
+                                recipient: order.customer,
+                                order: order._id,
+                                title: "Payment Successful"
+                            });
+
+                        if (!existingNotification) {
+                            await Notification.create({
+                                recipient: order.customer,
+                                order: order._id,
+                                orderNumber: order.orderNumber,
+                                title: "Payment Successful",
+                                message:
+                                    `Your Maya payment for order ${order.orderNumber} has been confirmed.`,
+                                orderStatus: order.orderStatus
+                            });
+                        }
+
+                    } else if (
+                        [
+                            "PAYMENT_FAILED",
+                            "PAYMENT_EXPIRED",
+                            "PAYMENT_CANCELLED"
+                        ].includes(mayaStatus)
+                    ) {
+                        // NEVER DOWNGRADE A PAID PAYMENT
+                        if (payment.status !== "Paid") {
+                            payment.status = "Failed";
+
+                            payment.checkoutStatus =
+                                mayaStatus === "PAYMENT_EXPIRED"
+                                    ? "Expired"
+                                    : mayaStatus === "PAYMENT_CANCELLED"
+                                        ? "Cancelled"
+                                        : "Failed";
+
+                            order.paymentStatus = "Failed";
+
+                            await payment.save();
+                            await order.save();
+                        }
+                    }
+
+                } catch (mayaError) {
+                    // Keep the order pending if Maya cannot be reached.
+                    // Never mark a payment as successful without verification.
+                    console.error(
+                        "MAYA DIRECT STATUS VERIFICATION ERROR:",
+                        mayaError.message
+                    );
+                }
+            }
+
+            // RELOAD UPDATED ORDER AND PAYMENT
+            const updatedOrder = await Order.findById(order._id)
+                .populate("items.product", "name images image");
+
+            const updatedPayment = await Payment.findOne({
+                order: order._id,
+                customer: user._id,
+                paymentMethod: "Maya"
+            });
+
             return res.status(200).json({
                 success: true,
 
                 order: {
-                    _id: order._id,
-                    id: order._id,
-                    orderNumber: order.orderNumber,
-                    orderStatus: order.orderStatus,
-                    paymentStatus: order.paymentStatus,
-                    paymentMethod: order.paymentMethod,
-                    items: order.items,
-                    shippingAddress: order.shippingAddress,
-                    subtotalAmount: order.subtotalAmount,
-                    discountAmount: order.discountAmount,
-                    totalAmount: order.totalAmount,
-                    createdAt: order.createdAt
+                    _id: updatedOrder._id,
+                    id: updatedOrder._id,
+                    orderNumber: updatedOrder.orderNumber,
+                    orderStatus: updatedOrder.orderStatus,
+                    paymentStatus: updatedOrder.paymentStatus,
+                    paymentMethod: updatedOrder.paymentMethod,
+                    items: updatedOrder.items,
+                    shippingAddress: updatedOrder.shippingAddress,
+                    subtotalAmount: updatedOrder.subtotalAmount,
+                    discountAmount: updatedOrder.discountAmount,
+                    totalAmount: updatedOrder.totalAmount,
+                    createdAt: updatedOrder.createdAt
                 },
 
                 payment: {
-                    paymentMethod: payment.paymentMethod,
-                    status: payment.status,
-                    checkoutStatus: payment.checkoutStatus,
-                    paymentDate: payment.paymentDate,
-                    amount: payment.amount,
-                    checkoutId: payment.checkoutId,
+                    paymentMethod: updatedPayment.paymentMethod,
+                    status: updatedPayment.status,
+                    checkoutStatus: updatedPayment.checkoutStatus,
+                    paymentDate: updatedPayment.paymentDate,
+                    amount: updatedPayment.amount,
+                    checkoutId: updatedPayment.checkoutId,
                     requestReferenceNumber:
-                        payment.requestReferenceNumber,
+                        updatedPayment.requestReferenceNumber,
                     providerTransactionId:
-                        payment.providerTransactionId
+                        updatedPayment.providerTransactionId
                 }
             });
 
